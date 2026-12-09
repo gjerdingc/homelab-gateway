@@ -493,6 +493,7 @@ The examples use `lab.example.com` as `SSO_DOMAIN`.
 | `SSO_AUTH_CERT` | `internal` or `letsencrypt` | Optional, default `internal`. See below |
 | `SSO_AUTH_HOST` | `auth-home.lab.example.com` | Optional, default `auth.<SSO_DOMAIN>`. The sign-in page's name; must be under `SSO_DOMAIN`. See [two stacks](#two-stacks-under-one-domain) |
 | `OAUTH_COOKIE_NAME` | `_oauth2_proxy_home` | Optional, default `_oauth2_proxy`. See [two stacks](#two-stacks-under-one-domain) |
+| `OAUTH_PROMPT` | `select_account consent` | Optional, default `select_account`. With `consent`, sign-ins last a week instead of about an hour (Google asks for consent at each sign-in). No quotes in Portainer |
 | `OAUTH_COOKIE_SECRET` | | Optional, leave empty. Replaces the generated cookie secret; only to share one sign-in between stacks |
 
 4. **Check**: the Status page shows *Google sign-in: available*. The manager's certificate now also covers `auth.lab.example.com`, and the route to oauth2-proxy is in place; there is no app to add for it.

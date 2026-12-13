@@ -786,6 +786,50 @@ class Manager:
             return False
         return True
 
+    # ---- replacing the internal CA (Settings page) ------------------------------------
+
+    def replace_ca(self, cert_pem, key_pem, root_pem=b"", password=None):
+        """Check an uploaded CA, write it to PKI_DIR and use it from now on. Returns the new CA.
+
+        Certificates already issued are left alone; reissue_internal moves them to the new CA."""
+        if not self.config.ok:
+            raise ApplyError("Configuration errors: " + "; ".join(self.config.errors))
+        try:
+            ca = pki.parse_upload(cert_pem, key_pem, root_pem, password, names=[self.config.manager_fqdn])
+        except pki.CAError as exc:
+            raise ApplyError(str(exc), {"ca": str(exc)})
+        with self.lock:
+            try:
+                loaded, backups = pki.install_ca(self.config, ca)
+            except pki.CAError as exc:
+                raise ApplyError(str(exc), {"ca": str(exc)})
+            self.ca, self.ca_error = loaded, None
+        info = pki.cert_info(loaded.cert)
+        self.actions.write(f"internal CA replaced from the Settings page: {info['subject']} (issued by "
+                           f"{info['issuer']}, valid until {info['not_after']})"
+                           + (f"; the old files are kept as {', '.join(backups)}" if backups else ""), "WARN")
+        return loaded
+
+    def reissue_internal(self):
+        """Issue a new certificate, from the current CA, for every app that uses the internal CA.
+        Returns (reissued slugs, errors)."""
+        reissued, errors = [], []
+        if not self.ready:
+            return reissued, [self.problem()]
+        for app in self.apps():
+            if not tc.uses_internal_ca(app):
+                continue
+            try:
+                result = self.renew_app(app["slug"])
+                reissued.append(app["slug"])
+                if not result.verified and app.get("enabled", True):
+                    errors.append(f"{app['slug']}: reissued, but Traefik has not confirmed it: {result.detail}")
+            except Exception as exc:
+                msg = f"{app['slug']}: {exc}"
+                errors.append(msg)
+                self.actions.write(f"reissue failed for {msg}", "ERROR")
+        return reissued, errors
+
     def renew_due(self):
         """Renew every app whose cert is close to expiry. Returns (renewed, errors)."""
         renewed, errors = [], []

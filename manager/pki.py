@@ -122,6 +122,13 @@ class CA:
         self.root = _load_cert(root_path, "Root CA certificate")
         self._check()
 
+    @classmethod
+    def from_objects(cls, cert, key, root):
+        ca = cls.__new__(cls)
+        ca.cert, ca.key, ca.root = cert, key, root
+        ca._check()
+        return ca
+
     def _check(self):
         now = utcnow()
         try:
@@ -322,3 +329,104 @@ def ensure_ca(config, apps):
     return (f"Created a new internal CA for {', '.join(config.allowed_domains)}: {_cn(root.subject)}, "
             f"valid until {iso(root.not_valid_after_utc)}. Install its root certificate on your devices "
             "(Status > Download root certificate)."), None
+
+
+# ---- Uploaded CA (Settings page) --------------------------------------------------
+
+def _pem_certs(data, what):
+    try:
+        certs = x509.load_pem_x509_certificates(data)
+    except ValueError:
+        certs = []
+    if not certs:
+        raise CAError(f"The {what} is not a PEM certificate (text starting with -----BEGIN CERTIFICATE-----)")
+    return certs
+
+
+def _self_signed(cert):
+    if cert.issuer != cert.subject:
+        return False
+    try:
+        cert.verify_directly_issued_by(cert)
+    except Exception:
+        return False
+    return True
+
+
+def parse_upload(cert_pem, key_pem, root_pem=b"", password=None, names=()):
+    """Check an uploaded CA and return it as a CA. Raises CAError saying what is wrong.
+
+    cert_pem: the CA that is to sign, alone or followed by its chain. root_pem: the root; when empty,
+    the last certificate of a chain in cert_pem, or the CA itself when it is a self-signed root.
+    names: names the CA must be able to sign (the manager's own), checked against name constraints."""
+    if not cert_pem.strip():
+        raise CAError("Choose the CA certificate")
+    if not key_pem.strip():
+        raise CAError("Choose the CA's private key")
+    chain = _pem_certs(cert_pem, "CA certificate")
+    cert = chain[0]
+    if root_pem.strip():
+        root = _pem_certs(root_pem, "root certificate")[0]
+    elif len(chain) > 1:
+        root = chain[-1]
+    elif _self_signed(cert):
+        root = cert
+    else:
+        raise CAError("The CA certificate is not a root itself, so the root certificate it was issued by is needed too")
+    if not _self_signed(root):
+        raise CAError("The root certificate is not a self-signed root CA. Give the root the chain ends in "
+                      "(only CAs signed directly by the root are supported)")
+    if b"-----BEGIN" not in key_pem:
+        raise CAError("The private key is not in PEM format (text starting with -----BEGIN ... PRIVATE KEY-----)")
+    try:
+        key = serialization.load_pem_private_key(key_pem, password.encode() if password else None)
+    except TypeError:
+        raise CAError("The private key is encrypted: enter its password" if not password
+                      else "The private key is not encrypted: leave the password empty")
+    except ValueError:
+        raise CAError("Could not read the private key: wrong password, or not a supported PEM key")
+    if not isinstance(key, (rsa.RSAPrivateKey, ec.EllipticCurvePrivateKey)):
+        raise CAError("Only RSA and EC keys are supported")
+    ca = CA.from_objects(cert, key, root)
+    check_name_constraints(cert, [n for n in names if n])
+    return ca
+
+
+def install_ca(config, ca):
+    """Write an uploaded CA to PKI_DIR, keeping the files it replaces as *.bak-<time>.
+
+    The key is stored encrypted with CA_KEY_PASSWORD when that is set (so the next start can read
+    it), else unencrypted (mode 0600). Returns (the CA as loaded back from disk, backup paths)."""
+    password = config.ca_key_password
+    encryption = (serialization.BestAvailableEncryption(password.encode()) if password
+                  else serialization.NoEncryption())
+    files = [
+        (config.ca_key_path, ca.key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                                  encryption), 0o600),
+        (config.ca_cert_path, ca.cert.public_bytes(serialization.Encoding.PEM), 0o644),
+        (config.root_ca_path, ca.root.public_bytes(serialization.Encoding.PEM), 0o644),  # last, as in ensure_ca
+    ]
+    stamp = utcnow().strftime("%Y%m%d-%H%M%S")
+    old, backups = {}, []
+    try:
+        for path, _, mode in files:
+            if os.path.isfile(path):
+                with open(path, "rb") as f:
+                    old[path] = f.read()
+                backup = f"{path}.bak-{stamp}"
+                _write(backup, old[path], mode)
+                backups.append(backup)
+        for path, data, mode in files:
+            _write(path, data, mode)
+        loaded = CA(config.ca_cert_path, config.ca_key_path, password, config.root_ca_path)
+    except (OSError, CAError) as exc:
+        for path, _, mode in files:  # put back what was there
+            try:
+                if path in old:
+                    _write(path, old[path], mode)
+                elif os.path.exists(path):
+                    os.unlink(path)
+            except OSError:
+                pass
+        raise CAError(f"Could not save the CA: {exc}")
+    return loaded, backups

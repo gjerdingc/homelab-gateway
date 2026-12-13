@@ -252,6 +252,7 @@ def create_app(env=None, start_background=True):
     @app.context_processor
     def inject():
         banners = [("error", e) for e in config.errors]
+        ca, ca_error = manager.ca, manager.ca_error  # the Settings page can replace the CA
         if ca_error and config.ok:
             banners.append(("error", f"CA not loaded: {ca_error}"))
         if manager.startup_error:
@@ -659,11 +660,42 @@ def create_app(env=None, start_background=True):
                                username=(login.usernames() or [""])[0] if username is None else username,
                                emails="\n".join(manager.sso_allowed_emails()) if emails is None else emails,
                                icon_options=icon.options(),
+                               ca=manager.ca.info() if manager.ca else None, ca_error=manager.ca_error,
+                               internal_apps=[a for a in manager.apps() if tc.uses_internal_ca(a)],
                                ), status
 
     @app.get("/settings")
     def settings():
         return render_settings()
+
+    @app.post("/settings/ca")
+    def settings_ca():
+        def upload(name):
+            f = request.files.get(name)
+            return f.read() if f else b""
+
+        try:
+            new = manager.replace_ca(upload("ca_cert"), upload("ca_key"), upload("root_cert"),
+                                     request.form.get("ca_key_password") or None)
+        except ApplyError as exc:
+            if exc.field_errors:
+                flash("The CA was not changed.", "error")
+                return render_settings(exc.field_errors, status=400)
+            flash(str(exc), "error")
+            return redirect(url_for("settings") + "#ca")
+        info = pki.cert_info(new.cert)
+        flash(f"The internal CA is now {info['subject']}, valid until {info['not_after']}. "
+              "Install its root certificate on your devices (Status > Download root certificate).", "success")
+        if request.form.get("reissue"):
+            reissued, errors = manager.reissue_internal()
+            if errors:
+                flash("Reissue problems: " + "; ".join(errors), "error")
+            flash(f"Reissued from the new CA: {', '.join(reissued) or 'no apps use the internal CA'}.",
+                  "success" if not errors else "warn")
+        else:
+            flash("Certificates already issued keep the old CA until they are renewed. "
+                  "Press Renew now on an app, or upload again with Reissue ticked.", "warn")
+        return redirect(url_for("settings") + "#ca")
 
     @app.post("/settings/sign-in")
     def settings_sign_in():
@@ -731,7 +763,8 @@ def create_app(env=None, start_background=True):
             version, api_error = manager.api.version(), None
         except requests.RequestException as exc:
             version, api_error = None, describe(exc)
-        return render_template("status.html", login=login, ca=ca.info() if ca else None, ca_error=ca_error if config.ok else None,
+        return render_template("status.html", login=login, ca=manager.ca.info() if manager.ca else None,
+                               ca_error=manager.ca_error if config.ok else None,
                                version=version, api_error=api_error, renewer=renewer, config=config,
                                le_apps=manager.letsencrypt_apps(), wildcard=manager.wildcard(),
                                wildcard_apps=manager.wildcard_apps(), wildcard_watcher=wildcard_watcher, sso_apps=manager.sign_in_apps(), sso_emails=manager.sso_allowed_emails(),

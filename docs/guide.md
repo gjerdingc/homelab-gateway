@@ -261,11 +261,13 @@ Download the root certificate from **Status** and install it on your devices. Ch
 
 **Adding a domain later:** the CA can only sign names under the domains it was made for. If you add one to `ALLOWED_DOMAINS`, the manager shows a warning. Use Let's Encrypt for names under the new domain, or make a new CA: stop the stack, move `PKI_DIR` aside, set `CA_AUTO_CREATE=force` and start it. Certificates are reissued from the new CA as they are renewed (or press **Renew now** on each app), and every device needs the new root certificate.
 
-The manager never replaces a CA that is there. If the CA files are missing but apps already hold certificates, it refuses to make a new one and shows an error instead, because a mistyped `PKI_DIR` is the likelier cause.
+The manager never replaces a CA that is there by itself; only an upload on **Settings** does (see below). If the CA files are missing but apps already hold certificates, it refuses to make a new one and shows an error instead, because a mistyped `PKI_DIR` is the likelier cause.
 
 ### Your own CA
 
-To use a CA you already have, put the intermediate cert and key in `PKI_DIR/intermediate/` and the root cert in `PKI_DIR/root/` before the first start, and set `CA_CERT_FILE`, `CA_KEY_FILE`, `ROOT_CA_FILE` and `CA_KEY_PASSWORD`. Both PKCS#8 and traditional key formats work, including keys made with `step`. Give the intermediate a name constraint if you can.
+**From the GUI:** on **Settings > Internal CA**, upload the CA certificate, its private key (and its password, if it has one) and the root certificate, and press **Upload and use this CA**. The CA file may also hold the whole chain, ending in the root; a root CA on its own works too, but then its key lives on the server, so an intermediate is better. Before anything changes, the manager checks that the key matches, that the CA is valid, that it chains to the root and that its name constraints allow `MANAGER_FQDN`. It then writes the files to `PKI_DIR` (keeping the old ones as `*.bak-<time>`), uses the new CA at once and, with **Reissue** ticked, issues a new certificate from it for every internal-CA app, the manager included. The key is saved encrypted with `CA_KEY_PASSWORD` when that is set, otherwise unencrypted (mode 600), so the next start reads it either way. Install the new root certificate on your devices. Traefik reads the root for HTTPS backends only when it starts, so restart it if a backend has a certificate from this CA.
+
+**By hand:** put the intermediate cert and key in `PKI_DIR/intermediate/` and the root cert in `PKI_DIR/root/` before the first start, and set `CA_CERT_FILE`, `CA_KEY_FILE`, `ROOT_CA_FILE` and `CA_KEY_PASSWORD`. Both PKCS#8 and traditional key formats work, including keys made with `step`. Give the intermediate a name constraint if you can.
 
 To make one yourself with `openssl` and keep the root key (offline), run this as root in `PKI_DIR`; it asks for a password for each key:
 

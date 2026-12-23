@@ -210,6 +210,8 @@ By default anyone who can reach the manager (the LAN, narrowed by **Manager acce
 3. In the GUI: **Add app**, enter slug, FQDN and backend (`http://container:port`). **Preview YAML** shows what will be written.
 4. The app detail page shows DNS, backend and Traefik checks, and has an end-to-end TLS check.
 
+**Iframe embedding** (under Options, for apps and external services alike): with security headers on, every route sends `X-Frame-Options: DENY` (**Block all**, the default, also for apps saved before the setting existed). Some apps show their own pages in an iframe, such as Kiwix: the toolbar loads but the content area says *refused to connect*. Choose **Allow same origin** for those. The route then gets `secure-headers-sameorigin` instead of `secure-headers`: the same headers, but `X-Frame-Options: SAMEORIGIN`, so the app may frame itself and other sites still may not. The gateway sends no `Content-Security-Policy`; if the app sends its own with `frame-ancestors 'none'`, change it in the app.
+
 Editing the names (FQDN or extra SANs) issues a new certificate. Traefik picks it up without a restart because each cert is written to a new file name.
 
 After every change the manager waits until Traefik has actually reloaded the file (usually about 2 seconds) before it reports success. To tell the new version from the old one, each generated file contains an unused middleware named `tm-rev-<app>-<hash>`. You will see these in the Traefik dashboard; they are not attached to any router. If Traefik refuses the new version, the previous config is put back.

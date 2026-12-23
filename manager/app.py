@@ -319,7 +319,7 @@ def create_app(env=None, start_background=True):
         source = "wildcard" if config.wildcard_enabled else "letsencrypt" if config.letsencrypt_enabled else "internal"
         return {"slug": "", "kind": kind, "fqdn": "", "extra_sans": [], "cert_source": source,
                 "backend_url": "https://" if kind == "external" else "http://", "backend_tls_skip_verify": False,
-                "start_path": "", "ip_lists": [], "allowed_sources": [], "pass_host_header": True, "lan_only": True, "require_sign_in": False, "sign_in_restricted": False, "sign_in_users": [], "path_rules": "", "security_headers": True, "notes": ""}
+                "start_path": "", "ip_lists": [], "allowed_sources": [], "pass_host_header": True, "lan_only": True, "require_sign_in": False, "sign_in_restricted": False, "sign_in_users": [], "path_rules": "", "security_headers": True, "frame_options": "deny", "notes": ""}
 
     def posted_values():
         f = request.form
@@ -334,7 +334,8 @@ def create_app(env=None, start_background=True):
                 "sign_in_restricted": f.get("sign_in_who") == "some",
                 "sign_in_users": [e for e in f.getlist("sign_in_users") if e],
                 "path_rules": f.get("path_rules", ""),
-                "security_headers": bool(f.get("security_headers"))}
+                "security_headers": bool(f.get("security_headers")),
+                "frame_options": f.get("frame_options", "deny")}
 
     def render_form(values, errors=None, editing=None, preview=None):
         for key in ("extra_sans", "allowed_sources"):

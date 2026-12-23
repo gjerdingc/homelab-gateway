@@ -300,6 +300,7 @@ apps:
     ip_lists: [admins]                  # optional named lists (see ip_lists below)
     allowed_sources: []                 # optional extra IPs/CIDRs; lists + these merge into one ipAllowList <slug>-sources (both empty = any)
     security_headers: true              # attach secure-headers middleware (default true)
+    frame_options: deny                 # iframes, with security_headers: deny (secure-headers, X-Frame-Options: DENY; also when missing) or sameorigin (secure-headers-sameorigin)
     require_sign_in: false              # Google sign-in: router gets sso@file (needs SSO_ENABLED)
     sign_in_restricted: false           # with sign-in: only sign_in_users may open it. Adds <slug>-access@file after
                                         # sso@file, a ForwardAuth to MANAGER_BACKEND/_access/<slug> (204, or 403 + no-access page)
@@ -379,7 +380,7 @@ tls:
 `_core.yml` (regenerated at every manager start and whenever settings change):
 - `tls.options.default`: `minVersion: VersionTLS12`, `sniStrict: false`.
 - `tls.stores.default.defaultCertificate`: the manager's own cert, so unknown SNIs get an internal-CA cert rather than Traefik's self-signed one.
-- Middlewares: `lan-only` (`ipAllowList.sourceRange` = `LAN_CIDRS`), `secure-headers` (HSTS max-age 1 year without preload, `contentTypeNosniff`, `frameDeny`, `referrerPolicy: same-origin`), and `manager-login` (forwardAuth to the manager's `/_login-check`, for the dashboard).
+- Middlewares: `lan-only` (`ipAllowList.sourceRange` = `LAN_CIDRS`), `secure-headers` (HSTS max-age 1 year without preload, `contentTypeNosniff`, `frameDeny`, `referrerPolicy: same-origin`), `secure-headers-sameorigin` (the same, but `customFrameOptionsValue: SAMEORIGIN` instead of `frameDeny`, for apps that frame their own pages; a router gets one of the two), and `manager-login` (forwardAuth to the manager's `/_login-check`, for the dashboard).
 - Manager and dashboard share **one FQDN** (`traefik.gjecorp.net`), split by path:
   - Router `traefik-dashboard`: `Host(`MANAGER_FQDN`) && (PathPrefix(`/dashboard`) || PathPrefix(`/api`))` → `api@internal`, explicit high `priority` (e.g. 100), with `lan-only` and `manager-login`. Only when `DASHBOARD_ENABLED`.
   - Router `traefik-manager`: `Host(`MANAGER_FQDN`)` → `http://traefik-manager:8000`, priority 10, with `lan-only`; the manager checks its login itself.

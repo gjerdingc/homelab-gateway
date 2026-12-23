@@ -79,6 +79,18 @@
     <div class="checks">
       <label><input type="checkbox" name="lan_only" {% if v.lan_only %}checked{% endif %}> LAN only (403 from outside the allowed networks)</label>
       <label><input type="checkbox" name="security_headers" {% if v.security_headers %}checked{% endif %}> Add security headers (HSTS, nosniff, frame deny)</label>
+    </div>
+    {% set fo = 'sameorigin' if v.frame_options == 'sameorigin' else 'deny' %}
+    <fieldset class="field source-lists{% if errors.get('frame_options') %} has-error{% endif %}">
+      <legend>Iframe embedding</legend>
+      <div class="checks">
+        <label><input type="radio" name="frame_options" value="deny" {% if fo == 'deny' %}checked{% endif %}> Block all</label>
+        <label><input type="radio" name="frame_options" value="sameorigin" {% if fo == 'sameorigin' %}checked{% endif %}> Allow same origin (the app may frame its own pages, other sites may not)</label>
+      </div>
+      {% if errors.get('frame_options') %}<p class="error">{{ errors['frame_options'] }}</p>{% endif %}
+      <p class="help">Use this if the app loads but its content area says 'refused to connect'. Applies with security headers ticked.</p>
+    </fieldset>
+    <div class="checks">
       <label><input type="checkbox" name="pass_host_header" {% if v.pass_host_header %}checked{% endif %}> Pass the Host header to the backend</label>
       <label><input type="checkbox" name="backend_tls_skip_verify" {% if v.backend_tls_skip_verify %}checked{% endif %}> Do not verify the backend's TLS certificate (https backends only, e.g. a self-signed web UI)</label>
       {% if errors.get('backend_tls_skip_verify') %}<p class="error">{{ errors['backend_tls_skip_verify'] }}</p>{% endif %}

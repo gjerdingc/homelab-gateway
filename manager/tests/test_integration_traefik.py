@@ -582,3 +582,56 @@ def test_wildcard_against_real_traefik(tmp_path, pki_session):
         stack.until(lambda: served_serial(stack, "grafana.gjecorp.net") == format(second.serial_number, "x"))
     finally:
         stack.close()
+
+
+def _headers(head, skip=("date", "content-length", "x-tm-rev")):
+    """Response headers as a sorted list of (name, value), without the ones that change per request."""
+    out = []
+    for line in head.split("\r\n")[1:]:
+        name, _, value = line.partition(":")
+        if name.strip().lower() not in skip:
+            out.append((name.strip().lower(), value.strip()))
+    return sorted(out)
+
+
+def test_iframe_embedding_against_real_traefik(stack):
+    m = stack.manager
+    m.startup()
+
+    # A backend that sends its own X-Frame-Options, as some apps do: the gateway's must win, once.
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    framing = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=framing.serve_forever, daemon=True).start()
+    try:
+        for slug, port in (("kiwix", stack.app_backend.server_port), ("framer", framing.server_port)):
+            form = {**FORM, "slug": slug, "fqdn": f"{slug}.gjecorp.net", "kind": "external",
+                    "backend_url": f"http://127.0.0.1:{port}"}
+            assert m.create_app(form).verified
+            assert stack.get(f"{slug}.gjecorp.net")[0] == 200
+            before = _headers(stack.last_head)
+            assert ("x-frame-options", "DENY") in before
+            assert [n for n, _ in before].count("x-frame-options") == 1
+
+            assert m.update_app(slug, {**form, "frame_options": "sameorigin"}).verified
+            stack.until(lambda: stack.get(f"{slug}.gjecorp.net")[0] == 200
+                        and "SAMEORIGIN" in stack.last_head)
+            relaxed = _headers(stack.last_head)
+            assert [h for h in relaxed if h[0] == "x-frame-options"] == [("x-frame-options", "SAMEORIGIN")]
+            # Only that header differs.
+            assert [h for h in relaxed if h[0] != "x-frame-options"] == [h for h in before if h[0] != "x-frame-options"]
+
+            assert m.update_app(slug, {**form, "frame_options": "deny"}).verified
+            stack.until(lambda: stack.get(f"{slug}.gjecorp.net")[0] == 200 and "SAMEORIGIN" not in stack.last_head)
+            assert _headers(stack.last_head) == before
+    finally:
+        framing.shutdown()

@@ -5,7 +5,7 @@ import re
 from urllib.parse import urlparse
 
 from config import HOSTNAME_RE, in_domains, wildcard_covers
-from traefik_config import CERT_SOURCES, format_rule, path_matches
+from traefik_config import CERT_SOURCES, FRAME_OPTIONS, format_rule, path_matches
 
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
 # internal: a container on the proxy network, reached by container name.
@@ -405,6 +405,10 @@ def validate_app(form, existing_apps, allowed_domains, editing_slug=None, ip_lis
         errors.setdefault("path_rules", "A rule for / takes over the start path; leave the start path empty "
                                         "or keep / out of the rules")
 
+    frame_options = form.get("frame_options") or "deny"
+    if frame_options not in FRAME_OPTIONS:
+        errors["frame_options"] = "Choose Block all or Allow same origin"
+
     notes = (form.get("notes") or "").strip()
     if len(notes) > 500:
         errors["notes"] = "Notes are limited to 500 characters"
@@ -425,6 +429,7 @@ def validate_app(form, existing_apps, allowed_domains, editing_slug=None, ip_lis
         **access,
         "path_rules": rules,
         "security_headers": bool(form.get("security_headers")),
+        "frame_options": frame_options if frame_options in FRAME_OPTIONS else "deny",
         "notes": notes,
     }
     return fields, errors

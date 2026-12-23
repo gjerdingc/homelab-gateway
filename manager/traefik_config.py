@@ -171,6 +171,26 @@ def uses_wildcard(app):
     return app.get("cert_source") == "wildcard"
 
 
+# Security headers: the strict set (X-Frame-Options: DENY), or the same set with SAMEORIGIN for apps
+# that frame their own pages (e.g. Kiwix). A route gets exactly one of them.
+SECURE_HEADERS = "secure-headers"
+SECURE_HEADERS_SAMEORIGIN = "secure-headers-sameorigin"
+FRAME_OPTIONS = ("deny", "sameorigin")
+
+
+def frame_options(app):
+    """The app's iframe setting; apps saved before it existed block all framing."""
+    return "sameorigin" if app.get("frame_options") == "sameorigin" else "deny"
+
+
+def header_middlewares(app):
+    """The security-header middleware for the app's routers, or [] when it has security headers off."""
+    if not app.get("security_headers", True):
+        return []
+    name = SECURE_HEADERS_SAMEORIGIN if frame_options(app) == "sameorigin" else SECURE_HEADERS
+    return [f"{name}@file"]
+
+
 def uses_internal_ca(app):
     """Whether the manager issues and renews this app's certificate itself."""
     return not (uses_letsencrypt(app) or uses_wildcard(app))
@@ -252,8 +272,7 @@ def render_app(app, ip_lists=None, resolver=DEFAULT_RESOLVER, access_url=None):
     start_path = app.get("start_path")
     if start_path:
         middlewares.append(f"{slug}-start@file")
-    if app.get("security_headers", True):
-        middlewares.append("secure-headers@file")
+    middlewares += header_middlewares(app)
 
     router = {
         "rule": host_rule([app["fqdn"], *app.get("extra_sans", [])]),
@@ -293,7 +312,7 @@ def render_app(app, ip_lists=None, resolver=DEFAULT_RESOLVER, access_url=None):
             "rule": f"({router['rule']}) && PathPrefix(`/oauth2/`)", "entryPoints": ["websecure"],
             "service": f"{SSO_SIGNIN}@file", "priority": OAUTH2_PRIORITY,
             "middlewares": [*guards, f"{STRIP_IDENTITY}@file",
-                            *(["secure-headers@file"] if app.get("security_headers", True) else [])],
+                            *header_middlewares(app)],
             "tls": dict(router["tls"])}
 
     if rules:
@@ -315,7 +334,7 @@ def _render_rules(app, rules, guards, main, ip_lists, access_url, http):
     slug = app["slug"]
     host = host_rule([app["fqdn"], *app.get("extra_sans", [])])
     routers, mws = http["routers"], http.setdefault("middlewares", {})
-    tail = ["secure-headers@file"] if app.get("security_headers", True) else []
+    tail = header_middlewares(app)
 
     def router(rule, middlewares, priority):
         return {"rule": rule, "entryPoints": ["websecure"], "service": slug, "priority": priority,
@@ -374,6 +393,9 @@ def render_core(config, manager_cert, sources=None, wildcard=None):
             "referrerPolicy": "same-origin",
         }},
     }
+    # The same headers, but the app may frame its own pages (other sites still may not).
+    same_origin = {k: v for k, v in middlewares[SECURE_HEADERS]["headers"].items() if k != "frameDeny"}
+    middlewares[SECURE_HEADERS_SAMEORIGIN] = {"headers": {**same_origin, "customFrameOptionsValue": "SAMEORIGIN"}}
     # On every route the manager writes: drop identity headers a client sent. And for path rules:
     # a "deny" rule (or the write half of a read-only one) answers 403.
     middlewares[STRIP_IDENTITY] = {"headers": {"customRequestHeaders": {h: "" for h in SSO_STRIPPED}}}
